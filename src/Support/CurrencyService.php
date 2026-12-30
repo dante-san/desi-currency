@@ -2,42 +2,48 @@
 
 namespace Laxmidhar\DesiCurrency\Support;
 
-use NumberFormatter;
-use Exception;
+use InvalidArgumentException;
 
 class CurrencyService
 {
+    private const THOUSAND = 1000;
+    private const LAKH = 100000;
+    private const CRORE = 10000000;
+
     /**
      * Format amount in Indian currency format (₹1,23,456.78)
      */
     public function format(float $amount, bool $showSymbol = true): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
+        return $this->withSign($amount, $this->group(abs($amount), 2), $showSymbol);
+    }
 
-        $formatted = number_format($amount, 2);
-        $parts = explode('.', $formatted);
-        $intPart = $parts[0];
-        $decPart = $parts[1] ?? '00';
+    /**
+     * Format amount without decimals
+     */
+    public function formatWhole(float $amount, bool $showSymbol = true): string
+    {
+        return $this->withSign($amount, $this->group(abs($amount), 0), $showSymbol);
+    }
 
-        // Indian numbering system
-        $lastThree = substr($intPart, -3);
-        $remaining = substr($intPart, 0, -3);
+    /**
+     * Format for accounting (negative in parentheses)
+     */
+    public function formatAccounting(float $amount, bool $showSymbol = true): string
+    {
+        $formatted = $this->format(abs($amount), $showSymbol);
 
-        if ($remaining != '') {
-            $remaining = preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', $remaining);
-            $intPart = $remaining . ',' . $lastThree;
-        } else {
-            $intPart = $lastThree;
-        }
+        return round($amount, 2) < 0 ? "($formatted)" : $formatted;
+    }
 
-        $result = $intPart . '.' . $decPart;
+    /**
+     * Format amount with custom suffix
+     */
+    public function formatWithSuffix(float $amount, string $suffix = '', bool $showSymbol = true): string
+    {
+        $formatted = $this->format($amount, $showSymbol);
 
-        if ($isNegative) {
-            $result = '-' . $result;
-        }
-
-        return $showSymbol ? '₹' . $result : $result;
+        return $suffix ? $formatted . ' ' . $suffix : $formatted;
     }
 
     /**
@@ -45,33 +51,7 @@ class CurrencyService
      */
     public function toWords(float $amount, bool $showSymbol = true): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
-
-        $crore = 10000000;
-        $lakh = 100000;
-        $thousand = 1000;
-
-        $result = '';
-
-        if ($amount >= $crore) {
-            $value = round($amount / $crore, 2);
-            $result = self::formatDecimal($value) . ' Crore';
-        } elseif ($amount >= $lakh) {
-            $value = round($amount / $lakh, 2);
-            $result = self::formatDecimal($value) . ' Lakh';
-        } elseif ($amount >= $thousand) {
-            $value = round($amount / $thousand, 2);
-            $result = self::formatDecimal($value) . 'K';
-        } else {
-            $result = self::formatDecimal($amount);
-        }
-
-        if ($isNegative) {
-            $result = '-' . $result;
-        }
-
-        return $showSymbol ? '₹' . $result : $result;
+        return $this->abbreviate($amount, ' Crore', ' Lakh', $showSymbol);
     }
 
     /**
@@ -79,70 +59,7 @@ class CurrencyService
      */
     public function toShorthand(float $amount, bool $showSymbol = true): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
-
-        $crore = 10000000;
-        $lakh = 100000;
-        $thousand = 1000;
-
-        $result = '';
-
-        if ($amount >= $crore) {
-            $value = round($amount / $crore, 2);
-            $result = self::formatDecimal($value) . 'Cr';
-        } elseif ($amount >= $lakh) {
-            $value = round($amount / $lakh, 2);
-            $result = self::formatDecimal($value) . 'L';
-        } elseif ($amount >= $thousand) {
-            $value = round($amount / $thousand, 2);
-            $result = self::formatDecimal($value) . 'K';
-        } else {
-            $result = self::formatDecimal($amount);
-        }
-
-        if ($isNegative) {
-            $result = '-' . $result;
-        }
-
-        return $showSymbol ? '₹' . $result : $result;
-    }
-
-    /**
-     * Convert shorthand/words back to number (1L → 100000)
-     */
-    public function parse(string $amount): float
-    {
-        // Remove currency symbol and spaces
-        $amount = str_replace(['₹', 'Rs', 'Rs.', ' '], '', $amount);
-
-        // Handle negative
-        $isNegative = str_starts_with($amount, '-');
-        $amount = ltrim($amount, '-');
-
-        $multiplier = 1;
-
-        // Check for Crore
-        if (preg_match('/([\d.,]+)\s*(Cr|Crore|crore)/i', $amount, $matches)) {
-            $multiplier = 10000000;
-            $amount = $matches[1];
-        }
-        // Check for Lakh
-        elseif (preg_match('/([\d.,]+)\s*(L|Lakh|lakh)/i', $amount, $matches)) {
-            $multiplier = 100000;
-            $amount = $matches[1];
-        }
-        // Check for Thousand
-        elseif (preg_match('/([\d.,]+)\s*(K|Thousand|thousand)/i', $amount, $matches)) {
-            $multiplier = 1000;
-            $amount = $matches[1];
-        }
-
-        // Remove commas and convert to float
-        $value = (float) str_replace(',', '', $amount);
-        $result = $value * $multiplier;
-
-        return $isNegative ? -$result : $result;
+        return $this->abbreviate($amount, 'Cr', 'L', $showSymbol);
     }
 
     /**
@@ -150,19 +67,7 @@ class CurrencyService
      */
     public function toLakhs(float $amount, int $decimals = 2, bool $showSymbol = true): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
-
-        $value = $amount / 100000;
-        $formatted = number_format($value, $decimals);
-
-        $result = $formatted . ' Lakh' . ($value != 1 ? 's' : '');
-
-        if ($isNegative) {
-            $result = '-' . $result;
-        }
-
-        return $showSymbol ? '₹' . $result : $result;
+        return $this->inUnit($amount, self::LAKH, 'Lakh', $decimals, $showSymbol);
     }
 
     /**
@@ -170,19 +75,51 @@ class CurrencyService
      */
     public function toCrores(float $amount, int $decimals = 2, bool $showSymbol = true): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
+        return $this->inUnit($amount, self::CRORE, 'Crore', $decimals, $showSymbol);
+    }
 
-        $value = $amount / 10000000;
-        $formatted = number_format($value, $decimals);
+    /**
+     * Convert a formatted amount back to a number (1.5L → 150000)
+     *
+     * Accepts ₹/Rs/INR/Rupees, commas, K/Lakh/Crore units, a trailing "/-" or
+     * "only", and negatives written with a minus sign or in parentheses.
+     *
+     * @throws InvalidArgumentException if the whole string is not understood
+     */
+    public function parse(string $amount): float
+    {
+        $pattern = '~^\s*
+            (?<open>\()?\s*
+            (?<sign>[-−])?\s*
+            (?:(?:₹|rupees?|rs\.?|inr)\s*)?
+            (?<signAfterSymbol>[-−])?\s*
+            (?<number>[0-9][0-9,]*(?:\.[0-9]*)?|\.[0-9]+)\s*
+            (?:(?:(?<crore>crores?|cr)|(?<lakh>lakhs?|lacs?|l)|(?<thousand>thousands?|k))\b\.?)?\s*
+            (?:₹|(?:rupees?|rs|inr)\b\.?)?\s*
+            (?:/-)?\s*
+            (?:only)?\s*
+            (?(open)\))
+            \s*$~xiu';
 
-        $result = $formatted . ' Crore' . ($value != 1 ? 's' : '');
+        $matched = preg_match($pattern, $amount, $matches, PREG_UNMATCHED_AS_NULL);
+        $signs = $matched ? count(array_filter([$matches['open'], $matches['sign'], $matches['signAfterSymbol']])) : 0;
 
-        if ($isNegative) {
-            $result = '-' . $result;
+        if (!$matched || $signs > 1) {
+            throw new InvalidArgumentException("Unable to parse currency amount [{$amount}].");
         }
 
-        return $showSymbol ? '₹' . $result : $result;
+        $value = (float) str_replace(',', '', $matches['number']);
+
+        // Rounding removes float noise: 1.15 * 100000 is 114999.99999999999.
+        if (isset($matches['crore'])) {
+            $value = round($value * self::CRORE, 2);
+        } elseif (isset($matches['lakh'])) {
+            $value = round($value * self::LAKH, 2);
+        } elseif (isset($matches['thousand'])) {
+            $value = round($value * self::THOUSAND, 2);
+        }
+
+        return $signs ? -$value : $value;
     }
 
     /**
@@ -194,51 +131,11 @@ class CurrencyService
     }
 
     /**
-     * Format amount without decimals
-     */
-    public function formatWhole(float $amount, bool $showSymbol = true): string
-    {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
-
-        $intPart = number_format($amount, 0);
-
-        // Indian numbering system
-        $lastThree = substr($intPart, -3);
-        $remaining = substr($intPart, 0, -3);
-
-        if ($remaining != '') {
-            $remaining = preg_replace('/\B(?=(\d{2})+(?!\d))/', ',', $remaining);
-            $intPart = $remaining . ',' . $lastThree;
-        } else {
-            $intPart = $lastThree;
-        }
-
-        if ($isNegative) {
-            $intPart = '-' . $intPart;
-        }
-
-        return $showSymbol ? '₹' . $intPart : $intPart;
-    }
-
-    /**
-     * Format for accounting (negative in parentheses)
-     */
-    public function formatAccounting(float $amount, bool $showSymbol = true): string
-    {
-        $isNegative = $amount < 0;
-        $formatted = self::format(abs($amount), $showSymbol);
-
-        return $isNegative ? "($formatted)" : $formatted;
-    }
-
-    /**
      * Check if amount is in lakhs range
      */
     public function isLakhsRange(float $amount): bool
     {
-        $abs = abs($amount);
-        return $abs >= 100000 && $abs < 10000000;
+        return abs($amount) >= self::LAKH && abs($amount) < self::CRORE;
     }
 
     /**
@@ -246,30 +143,31 @@ class CurrencyService
      */
     public function isCroresRange(float $amount): bool
     {
-        $abs = abs($amount);
-        return $abs >= 10000000;
-    }
-
-    /**
-     * Format amount with custom suffix
-     */
-    public function formatWithSuffix(float $amount, string $suffix = '', bool $showSymbol = true): string
-    {
-        $formatted = self::format($amount, $showSymbol);
-        return $suffix ? $formatted . ' ' . $suffix : $formatted;
+        return abs($amount) >= self::CRORE;
     }
 
     /**
      * Split amount into rupees and paise
+     *
+     * The sign is carried by the rupees, so it is lost between -1 and 0.
+     *
+     * @return array{rupees: int, paise: int}
+     *
+     * @throws InvalidArgumentException if the amount is too large for an integer
      */
     public function splitRupeesPaise(float $amount): array
     {
-        $rupees = floor(abs($amount));
-        $paise = round((abs($amount) - $rupees) * 100);
+        $total = round(round(abs($amount), 2) * 100);
+
+        if (!($total < PHP_INT_MAX)) {
+            throw new InvalidArgumentException("Amount [{$amount}] is too large to split into rupees and paise.");
+        }
+
+        $rupees = intdiv((int) $total, 100);
 
         return [
             'rupees' => $amount < 0 ? -$rupees : $rupees,
-            'paise' => (int) $paise
+            'paise' => (int) $total % 100,
         ];
     }
 
@@ -278,22 +176,15 @@ class CurrencyService
      */
     public function toIndianWords(float $amount): string
     {
-        $isNegative = $amount < 0;
-        $amount = abs($amount);
+        ['rupees' => $rupees, 'paise' => $paise] = $this->splitRupeesPaise(abs($amount));
 
-        $split = self::splitRupeesPaise($amount);
-        $rupees = $split['rupees'];
-        $paise = $split['paise'];
-
-        $words = self::numberToWords(abs($rupees));
-        $result = $words . ' Rupee' . (abs($rupees) != 1 ? 's' : '');
+        $result = $this->numberToWords($rupees) . ($rupees === 1 ? ' Rupee' : ' Rupees');
 
         if ($paise > 0) {
-            $paiseWords = self::numberToWords($paise);
-            $result .= ' and ' . $paiseWords . ' Paise';
+            $result .= ' and ' . $this->numberToWords($paise) . ($paise === 1 ? ' Paisa' : ' Paise');
         }
 
-        return $isNegative ? 'Negative ' . $result : $result;
+        return round($amount, 2) < 0 ? 'Negative ' . $result : $result;
     }
 
     /**
@@ -301,81 +192,84 @@ class CurrencyService
      */
     private function numberToWords(int $number): string
     {
-        $ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-        $tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-        $teens = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+        $small = [
+            'Zero', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine',
+            'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen',
+        ];
+        $tens = [2 => 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
-        if ($number == 0) return 'Zero';
-
-        $crore = floor($number / 10000000);
-        $number %= 10000000;
-
-        $lakh = floor($number / 100000);
-        $number %= 100000;
-
-        $thousand = floor($number / 1000);
-        $number %= 1000;
-
-        $hundred = floor($number / 100);
-        $number %= 100;
-
-        $words = '';
-
-        if ($crore) {
-            $words .= self::convertTwoDigit($crore) . ' Crore ';
+        if ($number < 20) {
+            return $small[$number];
         }
 
-        if ($lakh) {
-            $words .= self::convertTwoDigit($lakh) . ' Lakh ';
+        if ($number < 100) {
+            $ones = $number % 10;
+
+            return $tens[intdiv($number, 10)] . ($ones ? ' ' . $small[$ones] : '');
         }
 
-        if ($thousand) {
-            $words .= self::convertTwoDigit($thousand) . ' Thousand ';
-        }
+        // Crores recurse, so 100 crore and above read as "One Hundred Crore".
+        foreach ([self::CRORE => 'Crore', self::LAKH => 'Lakh', self::THOUSAND => 'Thousand', 100 => 'Hundred'] as $size => $name) {
+            if ($number >= $size) {
+                $rest = $number % $size;
 
-        if ($hundred) {
-            $words .= $ones[$hundred] . ' Hundred ';
+                return $this->numberToWords(intdiv($number, $size)) . ' ' . $name
+                    . ($rest ? ' ' . $this->numberToWords($rest) : '');
+            }
         }
+    }
 
-        if ($number > 0) {
-            if ($number < 10) {
-                $words .= $ones[$number];
-            } elseif ($number < 20) {
-                $words .= $teens[$number - 10];
-            } else {
-                $words .= $tens[floor($number / 10)] . ' ' . $ones[$number % 10];
+    /**
+     * Helper: Shorten to the largest fitting unit
+     */
+    private function abbreviate(float $amount, string $crore, string $lakh, bool $showSymbol): string
+    {
+        $absolute = abs($amount);
+        $units = [[1, ''], [self::THOUSAND, 'K'], [self::LAKH, $lakh], [self::CRORE, $crore]];
+        [$size, $suffix] = $units[0];
+
+        foreach ($units as $index => [$unitSize, $unitSuffix]) {
+            // Compare the value as it will be displayed, so 99,99,999 is "1Cr" and not "100L".
+            if ($index === 0 || round($absolute / $size, 2) * $size >= $unitSize) {
+                [$size, $suffix] = [$unitSize, $unitSuffix];
             }
         }
 
-        return trim($words);
+        $value = $this->group($absolute / $size, 2);
+        $value = rtrim(rtrim($value, '0'), '.');
+
+        return $this->withSign($amount, $value . $suffix, $showSymbol);
     }
 
     /**
-     * Helper: Convert two digit number to words
+     * Helper: Express an amount in a fixed unit
      */
-    private function convertTwoDigit(int $number): string
+    private function inUnit(float $amount, int $size, string $unit, int $decimals, bool $showSymbol): string
     {
-        $ones = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine'];
-        $tens = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
-        $teens = ['Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
+        $value = abs($amount) / $size;
+        $plural = round($value, $decimals) == 1 ? '' : 's';
 
-        if ($number < 10) {
-            return $ones[$number];
-        } elseif ($number < 20) {
-            return $teens[$number - 10];
-        } else {
-            return trim($tens[floor($number / 10)] . ' ' . $ones[$number % 10]);
-        }
+        return $this->withSign($amount, $this->group($value, $decimals) . ' ' . $unit . $plural, $showSymbol);
     }
 
     /**
-     * Helper: Format decimal values
+     * Helper: Round and apply Indian digit grouping (last three digits, then pairs)
      */
-    private function formatDecimal(float $value): string
+    private function group(float $value, int $decimals): string
     {
-        if (floor($value) == $value) {
-            return (string) (int) $value;
-        }
-        return rtrim(rtrim(number_format($value, 2), '0'), '.');
+        $parts = explode('.', number_format($value, $decimals, '.', ''));
+        $parts[0] = preg_replace('/\B(?=(\d{2})*\d{3}$)/', ',', $parts[0]);
+
+        return implode('.', $parts);
+    }
+
+    /**
+     * Helper: Add the minus sign and symbol (-₹500), without a sign on amounts displayed as zero
+     */
+    private function withSign(float $amount, string $formatted, bool $showSymbol): string
+    {
+        $sign = $amount < 0 && preg_match('/[1-9]/', $formatted) ? '-' : '';
+
+        return $sign . ($showSymbol ? $this->symbol() : '') . $formatted;
     }
 }

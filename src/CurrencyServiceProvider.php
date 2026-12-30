@@ -81,5 +81,14 @@ class CurrencyServiceProvider extends ServiceProvider
         Blade::if('inCroreRange', function ($amount) {
             return app('desi-currency')->isCroresRange($amount);
         });
+
+        // Blade::if() only registers @elseinLakhRange and @elseinCroreRange.
+        Blade::directive('elseInLakhRange', function ($expression) {
+            return "<?php elseif (app('desi-currency')->isLakhsRange($expression)): ?>";
+        });
+
+        Blade::directive('elseInCroreRange', function ($expression) {
+            return "<?php elseif (app('desi-currency')->isCroresRange($expression)): ?>";
+        });
     }
 }
